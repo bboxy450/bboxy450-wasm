@@ -74,7 +74,8 @@ fn a_frame_returns_what_it_drew() {
                 pos: [0., 0., 0.],
                 size: [1., 2., 1.],
                 rgb: 0xff8a3a,
-                glow: 0.
+                glow: 0.,
+                yaw: 0.
             },
             Draw::Rect {
                 x: 10.,

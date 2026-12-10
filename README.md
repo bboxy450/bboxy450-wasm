@@ -19,6 +19,10 @@ talks over the ports its host grants; the host owns its state bytes.
   multisampled) into a window, a texture or an RGBA picture. `render::still` runs an artifact
   with no ports for a few frames and returns its picture: an `application/wasm` artifact in a
   bboxy document shows as that still.
+- **A finish to choose.** A [`Look`] draws the world as "3D pixel art": small and in high dynamic
+  range, lit by a hemisphere, a sun with shadows and up to 16 point lights, then tilt-shift, bloom,
+  tone, a few dithered colour levels and hard pixels (`src/post.wgsl`). Ground boxes (`glow` < 0)
+  are lit as their top on every side, so a field of them reads as one surface.
 - **Everywhere.** On macOS wasmtime compiles the artifact to machine code with Cranelift. On iOS,
   where apps may not make memory executable, it compiles to Pulley bytecode and interprets it.
 

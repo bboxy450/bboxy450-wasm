@@ -41,5 +41,10 @@ Each source file carries this origin in its header; keep it with any extract.
 
 - `src/render.rs`: the wgpu 30 setup follows bbt-render in bboxy450-singularity.
 - `src/font.rs`: the classic public-domain 5x7 terminal font.
+- `Look`, `src/post.wgsl`, the lit box shader and its shadows in `src/render.wgsl` and
+  `web/bboxy.js`: translated from Lanterndelve's `src/gfx.js` and three.js r170's Lambert and
+  shadow maths as Lanterndelve used them (https://github.com/bboxy450/lanterndelve). Lanterndelve's
+  look was inspired by Cinderwatch by Kevin Ngo (https://github.com/kevintngo/cinderwatch, MIT);
+  three.js is MIT (https://github.com/mrdoob/three.js).
 - Runs on wasmtime (Apache-2.0 WITH LLVM-exception) and draws with wgpu (MIT OR
   Apache-2.0), used as Cargo dependencies, not vendored.
