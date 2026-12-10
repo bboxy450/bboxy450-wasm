@@ -1,0 +1,14 @@
+bboxy450-wasm — notices
+https://github.com/bboxy450/bboxy450-wasm
+Copyright (c) 2026 Boxy (bboxy450)
+
+Offered under bboxy450 Software License 1.0-Draft; the complete terms appear in
+LICENSE. Source attribution and reuse policy: ATTRIBUTION.md.
+Extracted from bboxy450-singularity (https://github.com/bboxy450/bboxy450-singularity),
+where this crate began under the same license.
+
+No third-party source is vendored. Dependencies (wasmtime, wgpu, bytemuck,
+pollster, wat) are fetched by Cargo under their own licenses and notices.
+The 5x7 glyphs in src/font.rs are the classic public-domain terminal font.
+
+Slop respectfully. Keep the credit attached.
