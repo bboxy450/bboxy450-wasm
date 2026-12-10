@@ -22,6 +22,10 @@ talks over the ports its host grants; the host owns its state bytes.
 - **Everywhere.** On macOS wasmtime compiles the artifact to machine code with Cranelift. On iOS,
   where apps may not make memory executable, it compiles to Pulley bytecode and interprets it.
 
+**The web host** is `web/bboxy.js`: the browser runs the cartridge with its own WebAssembly, and this
+one file gives it the same imports and draws the same picture in WebGL2 (`play(canvas, url)`). The
+[Lanternkit arcade](https://bboxy450.github.io/lanternkit/) runs every game with it.
+
 The ABI is the table at the top of `src/lib.rs`. A Rust cartridge depends on this crate with
 `default-features = false`, builds for `wasm32-unknown-unknown`, and uses `bboxy450_wasm::guest`.
 `cargo test` runs the host against hand-written WAT cartridges;
