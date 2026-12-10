@@ -67,6 +67,7 @@ export async function play(canvas, src, opts = {}) {
   const draw = renderer(gl);
   const ports = new Map((opts.ports || []).map((p) => [p, { inbox: [], outbox: [] }]));
   const input = { t: 0, w: 1, h: 1, x: 0, y: 0, down: 0, tap: 0, keys: new Set() };
+  let now = input; // this frame's input: the keyboard and pointer with the pad folded in
   let frame = new Frame(), inst = null, mem = null, info = {};
   const utf8 = new TextDecoder();
   const view = () => new DataView(mem.buffer);
@@ -87,12 +88,12 @@ export async function play(canvas, src, opts = {}) {
     log: (p, n) => (opts.log || console.log)(str(p, n)),
     input: (p) => {
       const v = view();
-      v.setFloat64(p, input.t, true);
-      [input.w, input.h, input.x, input.y].forEach((f, k) => v.setFloat32(p + 8 + k * 4, f, true));
-      v.setUint32(p + 24, input.down, true);
-      v.setUint32(p + 28, input.tap, true);
+      v.setFloat64(p, now.t, true);
+      [now.w, now.h, now.x, now.y].forEach((f, k) => v.setFloat32(p + 8 + k * 4, f, true));
+      v.setUint32(p + 24, now.down, true);
+      v.setUint32(p + 28, now.tap, true);
     },
-    key: (code) => (input.keys.has(code) ? 1 : 0),
+    key: (code) => (now.keys.has(code) ? 1 : 0),
     send: (pp, pl, mp, ml) => {
       const port = ports.get(str(pp, pl));
       if (!port) return -1;
@@ -137,7 +138,7 @@ export async function play(canvas, src, opts = {}) {
   const on = (t, n, f, o) => { t.addEventListener(n, f, o); return () => t.removeEventListener(n, f, o); };
   const off = [
     on(canvas, 'pointerdown', (e) => { at(e); input.down = 1; input.tap = 1; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); }),
-    on(canvas, 'pointermove', at),
+    on(canvas, 'pointermove', (e) => { at(e); padPointer = false; }),
     on(canvas, 'pointerup', (e) => { at(e); input.down = 0; }),
     on(window, 'keydown', (e) => {
       const k = KEYS[e.key] ?? (e.key.length === 1 ? e.key.toLowerCase().charCodeAt(0) : null);
@@ -148,6 +149,39 @@ export async function play(canvas, src, opts = {}) {
     on(window, 'keyup', (e) => { const k = KEYS[e.key] ?? (e.key.length === 1 ? e.key.toLowerCase().charCodeAt(0) : null); input.keys.delete(k); }),
     on(window, 'blur', () => input.keys.clear()),
   ];
+
+  // A game pad, folded in as Input::pad does in the Rust hosts: buttons are keys 512 + n (W3C standard
+  // layout), the left stick and the cross are the arrows, the right stick moves the pointer, A holds it down.
+  let padWas = { buttons: 0, axes: [0, 0, 0, 0] }, padPointer = false;
+  function readPad() {
+    for (const g of navigator.getGamepads?.() ?? []) {
+      if (!g || !g.connected) continue;
+      let buttons = 0;
+      g.buttons.forEach((b, n) => { if (n < 17 && (b.pressed || b.value > 0.5)) buttons |= 1 << n; });
+      return { buttons, axes: [0, 1, 2, 3].map((k) => g.axes[k] ?? 0) };
+    }
+    return { buttons: 0, axes: [0, 0, 0, 0] };
+  }
+  function foldPad(i, p, was, dt) {
+    const held = (n) => (p.buttons >> n) & 1;
+    for (let n = 0; n < 17; n++) if (held(n)) i.keys.add(512 + n);
+    const [lx, ly, rx, ry] = p.axes;
+    if (lx < -0.5 || held(14)) i.keys.add(256);
+    if (lx > 0.5 || held(15)) i.keys.add(257);
+    if (ly < -0.5 || held(12)) i.keys.add(258);
+    if (ly > 0.5 || held(13)) i.keys.add(259);
+    if (held(0)) { i.down = 1; if (!(was.buttons & 1)) i.tap = 1; }
+    const lean = Math.hypot(rx, ry);
+    if (lean <= 0.15) return false;
+    const v = (Math.min(1, (lean - 0.15) / 0.85) ** 2 * Math.max(i.w, i.h) * dt) / lean;
+    i.x = Math.min(i.w, Math.max(0, i.x + rx * v));
+    i.y = Math.min(i.h, Math.max(0, i.y + ry * v));
+    return true;
+  }
+  // Where the pad's pointer is, while it is the pad that moves it: a small cross.
+  function mark(f, x, y) {
+    for (const [o, c] of [[1, lin(0x0a0806)], [0, lin(0xfff4d6)]]) f.rects.push(x - 9 - o, y - 2 - o, 18 + 2 * o, 4 + 2 * o, ...c, 0.9, x - 2 - o, y - 9 - o, 4 + 2 * o, 18 + 2 * o, ...c, 0.9);
+  }
 
   // Hold Backspace to rewind: the host keeps the last ten seconds of worlds.
   const rewind = [];
@@ -160,12 +194,17 @@ export async function play(canvas, src, opts = {}) {
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) { canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr); }
     input.w = cw; input.h = ch; input.t += dt;
-    const back = input.keys.has(261);
+    const pad = readPad();
+    now = { ...input, keys: new Set(input.keys) };
+    if (foldPad(now, pad, padWas, dt)) padPointer = true;
+    padWas = pad; input.x = now.x; input.y = now.y;
+    const back = now.keys.has(261);
     if (back) for (let k = 0; k < 2 && rewind.length; k++) setState(rewind.pop());
     frame = new Frame();
     try { inst.exports.frame(back ? 0 : dt); } catch (e) { opts.onerror?.(e); console.error(e); stopped = true; return; }
     if (!back) { const s = state(); if (s) { rewind.push(s); if (rewind.length > 600) rewind.shift(); } }
     input.tap = 0;
+    if (padPointer) mark(frame, now.x, now.y);
     draw(frame, canvas.width, canvas.height, dpr);
     opts.onframe?.(frame);
     raf = requestAnimationFrame(tick);

@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | cartridge → host | `bboxy.box`, `box_yaw`, `light`, `look`, `rect`, `text`, `camera`, `sky` | the frame's draw list ([`Draw`]): data, no renderer |
 //! | cartridge → host | `bboxy.log` | a line for the host's log |
-//! | cartridge → host | `bboxy.input`, `bboxy.key` | pointer, size, time and keys ([`Input`]) |
+//! | cartridge → host | `bboxy.input`, `bboxy.key` | pointer, size, time and keys ([`Input`]); a game pad folds into them ([`Input::pad`]) |
 //! | both ways | `bboxy.send`, `bboxy.recv` | byte messages on a named **port**; the host grants ports and plumbs them (ACP to another harness, a network, a file) |
 //! | host → cartridge | `init()`, `frame(dt)` | start; run one frame |
 //! | host → cartridge | `state() -> ptr`, `state_size() -> len` | where the cartridge keeps its whole world |
@@ -188,6 +188,40 @@ pub mod key {
     pub const SHIFT: u32 = 260;
     pub const BACKSPACE: u32 = 261;
     pub const TAB: u32 = 262;
+    /// Game pad button `n` (the W3C standard layout: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT,
+    /// 8 Back, 9 Start, 10 left stick, 11 right stick, 12-15 up, down, left, right, 16 Home) is `PAD + n`.
+    pub const PAD: u32 = 512;
+}
+
+/// A game pad this frame, in the W3C standard layout: bit `n` of `buttons` is button `n` held;
+/// `axes` are the left stick x, y and the right stick x, y, each -1 to 1, y down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pad {
+    pub buttons: u32,
+    pub axes: [f32; 4],
+}
+
+impl Input {
+    /// Fold a pad into this frame's input, the same way on every host, so a cartridge needs no pad code
+    /// to be played with one: each button is held as key `PAD + n`; the left stick and the cross are
+    /// the arrows; the right stick moves the pointer, and A holds it down (a tap on the frame A goes down).
+    /// `was` is the pad a frame ago. Returns whether the stick moved the pointer, so a host can show it.
+    pub fn pad(&mut self, p: Pad, was: Pad, dt: f32) -> bool {
+        let held = |n: u32| p.buttons >> n & 1 != 0;
+        for n in 0..17 { if held(n) { self.keys.insert(key::PAD + n); } }
+        let [lx, ly, rx, ry] = p.axes;
+        for (on, k) in [(lx < -0.5 || held(14), key::LEFT), (lx > 0.5 || held(15), key::RIGHT), (ly < -0.5 || held(12), key::UP), (ly > 0.5 || held(13), key::DOWN)] {
+            if on { self.keys.insert(k); }
+        }
+        if held(0) { self.down = true; if was.buttons & 1 == 0 { self.tap = true; } }
+        // the pointer: 0.15 dead, then faster the further the stick leans, up to a screen width in a second
+        let lean = (rx * rx + ry * ry).sqrt();
+        if lean <= 0.15 { return false; }
+        let v = ((lean - 0.15) / 0.85).min(1.).powi(2) * self.w.max(self.h) * dt / lean;
+        self.x = (self.x + rx * v).clamp(0., self.w);
+        self.y = (self.y + ry * v).clamp(0., self.h);
+        true
+    }
 }
 
 /// The input record `bboxy.input(ptr)` writes into the cartridge: 32 bytes, little-endian.
@@ -418,5 +452,23 @@ pub mod guest {
                 core::mem::size_of_val(unsafe { &*core::ptr::addr_of!($world) })
             }
         };
+    }
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+    #[test]
+    fn a_pad_is_keys_and_a_pointer() {
+        let mut i = Input { w: 800., h: 600., x: 400., y: 300., ..Default::default() };
+        let held = Pad { buttons: 1 | 1 << 9 | 1 << 12, axes: [-0.9, 0., 1., 0.] };
+        assert!(i.pad(held, Pad::default(), 0.1), "the right stick moves the pointer");
+        assert!(i.keys.contains(&key::PAD) && i.keys.contains(&(key::PAD + 9)), "buttons are keys");
+        assert!(i.keys.contains(&key::LEFT) && i.keys.contains(&key::UP) && !i.keys.contains(&key::RIGHT), "the stick and the cross are arrows");
+        assert!(i.down && i.tap, "A goes down: a tap");
+        assert!((i.x - 480.).abs() < 0.01 && i.y == 300., "a full lean moves a screen width a second: {}", i.x);
+        let mut j = Input { w: 800., h: 600., ..Default::default() };
+        assert!(!j.pad(Pad { buttons: 1, axes: [0., 0., 0.1, 0.1] }, held, 0.1), "inside the dead zone it rests");
+        assert!(j.down && !j.tap, "A still held: no new tap");
     }
 }
